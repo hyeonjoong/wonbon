@@ -416,12 +416,16 @@ class Store:
         may_be_old = self.recheck or self.get("partial") == "1"
         unseen = dict(known)
         touched = self._walk(known, unseen)
+        replaced: dict[str, bool] = {}
+        if self.partial:
+            self._look_at_known(unseen, touched, replaced)
         if len(touched) > 1:
             guard = Rules(self.patterns("guard"))
             touched.sort(key=lambda t: (not guard.covers(t[0]), t[1].st_size))  # if room runs out, guarded and small files are kept first
         created: list[Entry] = []
         rows: list[tuple] = []
         inodes, born = set(), {}
+        joined = []
         for path, s, raw in touched:
             old = self._entry(path) if raw else None
             try:
@@ -440,8 +444,10 @@ class Store:
                 rows.append((path, "changed", None, *state_of(old), *state_of(new)))
             elif old.mode != new.mode:
                 rows.append((path, "mode", None, *state_of(old), *state_of(new)))
+            if old and not old.hash and old.ctime != new.ctime and not self._differs(old, new):
+                # Touched, with the old size and time, and the old content was not kept. If the content is kept later, it may be another one.
+                joined.append((path, "joined", None, *state_of(old), *state_of(new)))
         gone, left = [], []
-        replaced: dict[str, bool] = {}
         for path in unseen:
             old = self._entry(path)
             if self._behind_link(path, replaced):
@@ -460,7 +466,6 @@ class Store:
                 continue
             gone.append(old)
         self.db.executemany("DELETE FROM file WHERE path=?", [(e.path,) for e in gone + left])
-        joined = []
         for x in self._pair(created, gone):
             if may_be_old and x[1] == "created" and born[x[0]] < looked:
                 joined.append((x[0], "joined", None, x[8], None, None, None, "it was not covered then", *x[8:]))
@@ -483,6 +488,20 @@ class Store:
         if step is not None and rows:
             self.record(step, rows)
         return rows
+
+    def _look_at_known(self, unseen: dict[str, tuple], touched: list, links: dict[str, bool]) -> None:
+        """The walk did not get everywhere. Files that are known already are looked at one by one, so that no old content passes for a newer one."""
+        fresh = {s.st_ino & INT63 for _, s, old in touched if old is None}  # may be a known file under a new name
+        for path, old in list(unseen.items()):
+            try:
+                s = os.lstat(os.path.join(self.root, path))
+            except OSError:
+                continue
+            if not (stat.S_ISREG(s.st_mode) or stat.S_ISLNK(s.st_mode)) or s.st_ino & INT63 in fresh or self._behind_link(path, links):
+                continue
+            del unseen[path]
+            if old[5] or old[1:5] != _signature(s):
+                touched.append((path, s, old))
 
     def _behind_link(self, path: str, known: dict[str, bool]) -> bool:
         """True when a folder above the file is a link now. What can be seen through it is not the file we knew."""

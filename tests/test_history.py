@@ -427,3 +427,52 @@ def test_folder_replaced_by_a_link(p, tmp_path):
     p.run("restore", "d/x", "--before", 1, "--to", p.root / "back")
     assert (p.root / "back").read_bytes() == b"ours"
     assert (outside / "x").read_bytes() == b"other"
+
+
+def test_known_files_past_the_file_limit_are_still_followed(p):
+    names = ["f0", "f1", "f2", "sub/f3"]
+    for n in names:
+        p.write(n, b"v1")
+    p.event("SessionStart")
+    p.run("limit", "--files", 1)
+    p.tool("one", lambda: [p.write(n, b"v2 longer") for n in names])
+    p.tool("two", lambda: [p.write(n, b"v3") for n in names])
+    for i, n in enumerate(names):
+        p.run("restore", n, "--before", 1, "--to", p.root.parent / f"one{i}")
+        p.run("restore", n, "--before", 2, "--to", p.root.parent / f"two{i}")
+        assert (p.root.parent / f"one{i}").read_bytes() == b"v1"
+        assert (p.root.parent / f"two{i}").read_bytes() == b"v2 longer"
+    p.tool("three", lambda: (p.root / "f0").unlink())
+    assert p.run("log", "-n", 1).splitlines()[1:] == ["  deleted     f0 (2 bytes)"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows shows no change time")
+def test_large_file_kept_later_is_not_passed_off_as_the_earlier_content(p):
+    f = p.write("big.bin", b"y" * 2_000_000)
+    p.event("SessionStart")
+    p.run("limit", "--file-mb", 1)
+    p.tool("grow", lambda: f.write_bytes(b"x" * 2_000_001))
+    s = f.stat()
+
+    def same_stamp():
+        f.write_bytes(b"z" * 2_000_001)
+        os.utime(f, ns=(s.st_atime_ns, s.st_mtime_ns))
+
+    p.tool("swap", same_stamp)
+    p.run("limit", "--file-mb", 9)
+    assert "was not kept: larger than the limit for one file" in p.run("restore", "big.bin", "--before", 2, code=1)
+    assert f.read_bytes() == b"z" * 2_000_001
+    p.tool("later", lambda: f.write_bytes(b"w"))
+    p.run("restore", "big.bin", "--before", 3, "--replace")
+    assert f.read_bytes() == b"z" * 2_000_001
+
+
+def test_large_file_that_nobody_touched_can_come_back_after_the_limit_is_raised(p):
+    f = p.write("big.bin", b"y" * 2_000_000)
+    p.event("SessionStart")
+    p.run("limit", "--file-mb", 1)
+    p.tool("grow", lambda: f.write_bytes(b"x" * 2_000_001))
+    p.tool("nothing", lambda: None)
+    p.run("limit", "--file-mb", 9)
+    p.run("restore", "big.bin", "--before", 2, "--to", p.root.parent / "out")
+    assert (p.root.parent / "out").read_bytes() == b"x" * 2_000_001

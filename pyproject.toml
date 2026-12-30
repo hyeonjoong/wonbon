@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "wonbon"
-version = "0.1.0"
+version = "0.1.1"
 description = "Keeps the original of every file an AI agent changes, also when a shell command or script did it."
 readme = "README.md"
 license = "MIT"

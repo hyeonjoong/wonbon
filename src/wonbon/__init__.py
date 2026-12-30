@@ -1,6 +1,6 @@
 """wonbon keeps the original of every file an agent changes."""
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 
 class WonbonError(Exception):

@@ -264,13 +264,16 @@ class Store:
                         return without(UNREADABLE, 1)  # it is growing while we read
                     if not allowed and secret_text().search(data):
                         return without(SECRET)
-                    if len(data) > self.room:
-                        return without(FULL)
                     digest, length = hashlib.sha256(data).hexdigest(), len(data)
-                    self._put(digest, data, None, length)
-                else:
-                    if size > self.room:
+                    if length > self.room and not os.path.exists(self.object_path(digest)):
                         return without(FULL)
+                    self._put(digest, data, None, length)
+                elif size > self.room:  # it needs no room when the same content is there already
+                    digest = hashlib.file_digest(h, "sha256").hexdigest()
+                    if not os.path.exists(self.object_path(digest)):
+                        return without(FULL)
+                    length = h.tell()
+                else:
                     tmp, digester, length = self._tmp(), hashlib.sha256(), 0
                     with os.fdopen(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600), "wb") as out:
                         while chunk := h.read(MB):

@@ -286,17 +286,23 @@ def last_session(store: Store) -> str:
 
 
 def originals(store: Store, session: str | None = None) -> str:
-    """Every file that existed when the session first changed it, and how it is now."""
+    """Every file that existed when a call of the session first changed it, and how it is now."""
     session = session or last_session(store)
     rows = store.db.execute(
-        "SELECT c.path,c.from_path,c.kind,c.step,c.b_type,c.b_size,c.b_mode,c.b_hash,c.b_note,c.id FROM change c JOIN step s ON s.id=c.step"
+        "SELECT c.path,c.from_path,c.kind,c.step,c.b_type,c.b_size,c.b_mode,c.b_hash,c.b_note,s.tool FROM change c JOIN step s ON s.id=c.step"
         " WHERE c.kind<>'joined' AND s.session LIKE ? || '%' ORDER BY c.id",
         (session,),
     ).fetchall()
-    out, seen = [], set()
+    out, seen, between = [], set(), {}
     now = {r[0]: State(*r[1:]) for r in store.db.execute("SELECT path,type,size,mode,hash,note FROM file")}
-    for path, src, _, step, *rest in rows:
+    for path, src, kind, step, *rest in rows:
         state, name = State(*rest[:5]), src or path
+        if rest[5] == "between calls":  # by the person or something in the background, not by a call: what the next call finds is the original
+            if src in seen:
+                seen.add(path)
+            elif kind != "created":
+                between[name] = path
+            continue
         new = src and path not in seen
         if name in seen:
             seen.update([path] if new else [])
@@ -317,4 +323,8 @@ def originals(store: Store, session: str | None = None) -> str:
         elif present is None or present.hash != state.hash:
             out.append(f"  wonbon restore {_quote(name)} --before {step}" if name.isprintable() else "  the name has control characters, so no command is shown")
     head = f"Originals of session {shown(session) or '(none)'}"
-    return head + "\n" + ("\n".join(out) if out else "No file that existed before was changed.")
+    text = head + "\n" + ("\n".join(out) if out else "No file that existed before was changed.")
+    rest = [name for name, path in between.items() if name not in seen and path not in seen]
+    if rest:
+        text += f"\nChanged only between calls, by you or in the background: {', '.join(map(shown, rest[:10]))}{f' and {len(rest) - 10} more' if len(rest) > 10 else ''}. See: wonbon log"
+    return text

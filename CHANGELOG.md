@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 (2026-12-30)
+
+- `wonbon originals` was wrong for files that you made or edited by hand before the agent changed them. A file made by hand was missing from the list, and for an edited one the printed command brought back the version before your own edit. It now names the state right before the first call that changed the file. Files that changed only between calls are named in a line of their own.
+- When the store was nearly full and a file was read a second time, content that was already stored could be marked as not kept, and the next change then lost the original. Content that is stored already now stays.
+
 ## 0.1.1 (2026-12-30)
 
 Two cases in which `restore` could write a wrong version and call it the content before a step:

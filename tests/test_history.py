@@ -87,6 +87,39 @@ def test_originals_go_back_to_the_first_change_of_the_session(p):
     assert "a.txt: 8 bytes before step 1" in p.run("originals", "--session", "old")
 
 
+def test_originals_keep_what_the_person_wrote_before_the_agent_changed_it(p):
+    edited = p.write("edited.csv", b"base")
+    other = p.write("other.csv", b"o")
+    p.run("connect")
+    new = p.write("new.csv", b"typed by hand")
+    edited.write_bytes(b"base and my edit")
+    p.event("SessionStart")
+    p.tool("clean", lambda: (new.write_bytes(b"x"), edited.write_bytes(b"y")))
+    other.write_bytes(b"oo")
+    late = p.write("late.csv", b"made during the session")
+    p.tool("clean again", lambda: (late.write_bytes(b"z"), new.write_bytes(b"xx")))
+    assert p.run("originals") == (
+        "Originals of session s1\n"
+        "edited.csv: 16 bytes before step 2, now different, 1 byte\n  wonbon restore edited.csv --before 2\n"
+        "new.csv: 13 bytes before step 2, now different, 2 bytes\n  wonbon restore new.csv --before 2\n"
+        "late.csv: 23 bytes before step 4, now different, 1 byte\n  wonbon restore late.csv --before 4\n"
+        "Changed only between calls, by you or in the background: other.csv. See: wonbon log\n"
+    )
+    for f, step, was in ((edited, 2, b"base and my edit"), (new, 2, b"typed by hand"), (late, 4, b"made during the session")):
+        p.run("restore", f.name, "--before", step, "--replace")
+        assert f.read_bytes() == was
+
+
+def test_originals_follow_a_file_that_the_person_moved_after_the_agent_changed_it(p):
+    a = p.write("a.txt", b"original")
+    p.event("SessionStart")
+    p.tool("one", lambda: a.write_bytes(b"by the agent"))
+    os.rename(a, p.root / "b.txt")
+    p.tool("two", lambda: p.write("b.txt", b"again"))
+    out = p.run("originals")
+    assert out == "Originals of session s1\na.txt: 8 bytes before step 1, now gone\n  wonbon restore a.txt --before 1\n"
+
+
 def test_changes_between_calls_are_not_blamed_on_the_next_call(p):
     f = p.write("a.txt", b"1")
     p.event("SessionStart")
@@ -350,6 +383,21 @@ def test_a_full_store_does_not_forget_the_original_of_the_call_that_filled_it(p)
     step = p.run("log", "-n", 1).split()[1]
     p.run("restore", "a.bin", "--before", step, "--to", p.root / "back.bin")
     assert (p.root / "back.bin").read_bytes() == b"0" * 900_000
+
+
+@pytest.mark.parametrize("size", [900_000, 1_100_000])
+def test_a_full_store_keeps_what_it_has_when_a_file_is_read_again(p, size):
+    """A file that was written a moment before a look is read again at the next one."""
+    from wonbon.store import Store
+
+    f = p.write("a.bin", b"0" * size)
+    p.event("SessionStart")
+    p.run("limit", "--store-mb", 1)
+    with Store(str(p.root)) as s:
+        s.db.execute("UPDATE file SET again=1")
+    p.tool("overwrite", lambda: f.write_bytes(b"1" * size))
+    p.run("restore", "a.bin", "--before", 1, "--to", p.root / "back.bin")
+    assert (p.root / "back.bin").read_bytes() == b"0" * size
 
 
 def test_replace_reads_the_present_file_again_whatever_its_times_say(p, monkeypatch):

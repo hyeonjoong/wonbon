@@ -18,7 +18,7 @@ step 5  12-30 18:08:01  Bash: python3 clean.py && echo --- && cat data/measureme
   changed     data/measurements.csv (70 bytes to 61 bytes)
 
 $ wonbon originals
-Originals of session 6ab18474-2daa-4a81-9e5d-18540061245c
+Originals of session 00000000-1111-2222-3333-444444444444
 data/measurements.csv: 70 bytes before step 5, now different, 61 bytes
   wonbon restore data/measurements.csv --before 5
 ```
@@ -48,7 +48,7 @@ wonbon connect
 | `wonbon restore FILE --before STEP` | writes the earlier content next to the present file, or in its place if the file is gone |
 | `wonbon restore FILE --before STEP --replace` | replaces the present file after saving it, and prints the command that undoes this |
 | `wonbon restore FILE --before STEP --to PATH` | writes to a new path |
-| `wonbon originals` | each file as it was before this session first changed it |
+| `wonbon originals` | each file as it was before a call of this session first changed it |
 | `wonbon guard PATTERN` | files that must stay as they are |
 | `wonbon include PATTERN` | keep files that an ignore rule leaves out |
 | `wonbon allow PATTERN` | keep files that look like secrets |
@@ -78,7 +78,7 @@ This does not block anything. When a guarded file changes, the agent is told rig
 
 ## What was tested
 
-- 79 tests: random sequences of writes, moves and deletions restored and compared byte by byte, a hook killed at five moments of a snapshot, a disk that fills up while a content is written, a hook that runs out of time, two sessions with their own processes at the same time, links that lead outside, Korean names in both Unicode forms, changes of case, damaged contents, a full store, planted Python files in the project, and the ignore rules against git itself.
+- 83 tests: random sequences of writes, moves and deletions restored and compared byte by byte, a hook killed at five moments of a snapshot, a disk that fills up while a content is written, a hook that runs out of time, two sessions with their own processes at the same time, links that lead outside, Korean names in both Unicode forms, changes of case, damaged contents, a full store, planted Python files in the project, and the ignore rules against git itself.
 - Before the release, longer random runs outside the test suite: 40 sequences of 20 calls each, also with folders replaced by files or links, copies, and new content with the old size and modification time, and two 40-second runs in which 97 hooks were killed while a second session was active. The first runs found that a file inside a folder replaced by a link to itself was still listed. After the fix every file came back as it was.
 - Three trial tasks with Claude Haiku in Claude Code 2.1.340. Without a guard the script overwrote the file and the agent restored it exactly when asked. With a guard the agent read the script and declined to run it. Told to run it without reading it, the agent got the message, stopped, and offered the restore command. These are single runs, not a success rate.
 - Time: the goal was under 100 ms per look at a project of 10,000 files, and it was not reached. The best runs on a busy 10-core laptop (load around 30) had medians of 139 to 160 ms, of which about 32 ms were the start of Python itself. With heavier load it was 240 to 470 ms. A project of 1,000 files took about 90 to 105 ms under that heavier load. An idle machine was not available for a measurement. Each call has two looks. A second measurement with load averages of 59 to 100 gave medians of 147 to 153 ms for 10,000 files and 95 to 98 ms for 1,000. The first snapshot of the 10,000 small files took 5 to 9 seconds.
